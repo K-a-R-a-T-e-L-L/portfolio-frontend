@@ -13,6 +13,14 @@ const modules = Array.from({ length: 27 }, (_, i) => ({
 }));
 const faces = ["front", "back", "left", "right", "top", "bottom"] as const;
 
+// Turn one outer slice at a time, then retrace the moves to solve the cube.
+const turns = [
+  { axis: "y", layer: -1, degrees: -90 },
+  { axis: "x", layer: 1, degrees: -90 },
+  { axis: "y", layer: 1, degrees: 90 },
+  { axis: "z", layer: 1, degrees: 90 },
+] as const;
+
 export default function ProductScene({
   labels,
   note,
@@ -41,6 +49,77 @@ export default function ProductScene({
       renderedCompact = compact.matches;
     let visible = true,
       disposed = false;
+    const poses = modules.map(() => new DOMMatrix());
+    let step = 0;
+    let timer: number | undefined;
+    let turning: Animation[] = [];
+    const renderBlocks = () => {
+      const spread = Math.max(0, (progress - 0.12) / 0.88);
+      const collapse = Math.max(0, (progress - 0.6) / 0.4);
+      const gap = 66 + spread * (compact.matches ? 65 : 125);
+      blocks.forEach((block, i) => {
+        const { x, y, z } = modules[i];
+        const seed = Math.sin(i * 127.1 + 5) * 0.5;
+        const pose = poses[i].isIdentity ? "" : poses[i].toString();
+        block.style.transform = `${pose} translate3d(${x * gap + seed * collapse * 130}px,${y * gap + Math.sin(i * 2.4) * collapse * 100}px,${z * gap}px) rotateX(${collapse * ((i % 3) - 1) * 100}deg) rotateZ(${collapse * seed * 180}deg) scale(${1 - collapse * 0.83})`;
+        block.style.opacity = `${1 - collapse * 0.62}`;
+      });
+    };
+    const canTurn = () =>
+      !disposed && visible && !document.hidden && !reduced.matches && progress === 0;
+    const stopTurn = () => {
+      window.clearTimeout(timer);
+      timer = undefined;
+      turning.forEach((animation) => animation.cancel());
+      turning = [];
+    };
+    const turn = () => {
+      timer = undefined;
+      if (!canTurn()) return;
+      const undo = step >= turns.length;
+      const { axis, layer, degrees } =
+        turns[undo ? turns.length * 2 - 1 - step : step];
+      const angle = undo ? -degrees : degrees;
+      // Each block's current position determines which nine move together.
+      const slice = modules.flatMap((point, i) =>
+        Math.round(poses[i].transformPoint(point)[axis]) === layer ? [i] : [],
+      );
+      // Individual rotate precedes the translation, so all nine orbit the
+      // same pivot while the scroll transform remains independently writable.
+      turning = slice.map((i) =>
+        blocks[i].animate(
+          { rotate: [`${axis} 0deg`, `${axis} ${angle}deg`] },
+          {
+            duration: 1150,
+            easing: "cubic-bezier(0.77, 0, 0.175, 1)",
+            fill: "forwards",
+          },
+        ),
+      );
+      turning[0].onfinish = () => {
+        const rotation = new DOMMatrix(`rotate${axis.toUpperCase()}(${angle}deg)`);
+        step = (step + 1) % (turns.length * 2);
+        for (const i of slice) poses[i].preMultiplySelf(rotation);
+        if (!step) poses.forEach((pose) => pose.setMatrixValue("none"));
+        stopTurn();
+        renderBlocks();
+        if (canTurn()) timer = window.setTimeout(turn, step ? 580 : 1400);
+      };
+    };
+    const syncTurns = () => {
+      if (canTurn()) {
+        if (!turning.length && timer === undefined)
+          timer = window.setTimeout(turn, 700);
+      } else if (reduced.matches || document.hidden || !visible) {
+        stopTurn();
+      } else {
+        window.clearTimeout(timer);
+        timer = undefined;
+        // Settle an in-flight move promptly as scrolling takes over.
+        for (const animation of turning)
+          if (animation.playbackRate === 1) animation.updatePlaybackRate(4);
+      }
+    };
     const draw = () => {
       if (disposed || !model) return;
       const updateStructure = structureDirty;
@@ -54,6 +133,7 @@ export default function ProductScene({
       }
       return () => {
         if (disposed) return;
+        if (updateStructure) syncTurns();
         model.style.transform = `translate3d(-50%,-50%,0) scale(${scale * (1 + progress * 0.32)}) rotateX(${-22 + progress * 20 + (reduced.matches ? 0 : pointerY)}deg) rotateY(${-34 + progress * 75 + (reduced.matches ? 0 : pointerX)}deg) rotateZ(${-8 + progress * 12}deg)`;
         if (
           !updateStructure ||
@@ -62,15 +142,7 @@ export default function ProductScene({
           return;
         renderedProgress = progress;
         renderedCompact = compact.matches;
-        const spread = Math.max(0, (progress - 0.12) / 0.88);
-        const collapse = Math.max(0, (progress - 0.6) / 0.4);
-        blocks.forEach((block, i) => {
-          const { x, y, z } = modules[i];
-          const seed = Math.sin(i * 127.1 + 5) * 0.5;
-          const gap = 66 + spread * (compact.matches ? 65 : 125);
-          block.style.transform = `translate3d(${x * gap + seed * collapse * 130}px,${y * gap + Math.sin(i * 2.4) * collapse * 100}px,${z * gap}px) rotateX(${collapse * ((i % 3) - 1) * 100}deg) rotateZ(${collapse * seed * 180}deg) scale(${1 - collapse * 0.83})`;
-          block.style.opacity = `${1 - collapse * 0.62}`;
-        });
+        renderBlocks();
         scene.dataset.phase =
           progress > 0.6
             ? "particles"
@@ -84,6 +156,7 @@ export default function ProductScene({
     };
     const layoutChanged = () => {
       structureDirty = true;
+      if (document.hidden || !visible) stopTurn();
       schedule();
     };
     const pointer = (event: PointerEvent) => {
@@ -121,6 +194,7 @@ export default function ProductScene({
     schedule();
     return () => {
       disposed = true;
+      stopTurn();
       cancelVisualFrame(draw);
       observer.disconnect();
       resize.disconnect();
