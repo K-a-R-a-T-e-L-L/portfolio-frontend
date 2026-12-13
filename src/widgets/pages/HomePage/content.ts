@@ -82,7 +82,7 @@ const ru = {
       name: "Видеохранитель",
       category: "Сайт услуг · CMS",
       image: "/images/vidsave.webp",
-      url: "https://vidsave.karatell.ru",
+      url: "https://recsave.ru",
       color: "blue",
       description:
         "Сайт компании систем безопасности с управлением контентом и обработкой заявок.",
@@ -256,7 +256,7 @@ const en: Content = {
       name: "VidSave",
       category: "Service website · CMS",
       image: "/images/vidsave.webp",
-      url: "https://vidsave.karatell.ru",
+      url: "https://recsave.ru",
       color: "blue",
       description:
         "A security services website with content management and lead processing.",
